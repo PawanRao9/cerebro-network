@@ -8,16 +8,20 @@ import { RetroPanel } from "@/components/layout/RetroPanel"
 import { motion, AnimatePresence } from "framer-motion"
 import { Zap, ChevronLeft, WifiOff } from "lucide-react"
 import { Link } from "react-router-dom"
+import { InvalidSessionTypeAlert } from "@/components/InvalidSessionTypeAlert"
 
 export function JoinPage() {
     const [code, setCode] = React.useState("")
     const [error, setError] = React.useState("")
     const [submitting, setSubmitting] = React.useState(false)
+    const [selectedBroadcastType, setSelectedBroadcastType] = React.useState<'audio' | 'video' | null>(null)
+    
     const { joinRoom } = useSocket()
     const navigate = useNavigate()
 
     // Listen for connection status to know when we've joined
     const connectionStatus = useUIStore((state) => state.connectionStatus)
+    const sessionTypeError = useUIStore((state) => state.sessionTypeError)
 
     React.useEffect(() => {
         if (submitting && (connectionStatus === 'SYNCED' || connectionStatus === 'BROADCASTING')) {
@@ -37,6 +41,14 @@ export function JoinPage() {
         handleError()
     }, [connectionStatus, submitting])
 
+    // Listen for session type errors
+    React.useEffect(() => {
+        if (sessionTypeError) {
+            setSubmitting(false)
+            // Error will be displayed by InvalidSessionTypeAlert component
+        }
+    }, [sessionTypeError])
+
     const handleInput = (e: React.ChangeEvent<HTMLInputElement>) => {
         const val = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6)
         setCode(val)
@@ -48,14 +60,101 @@ export function JoinPage() {
             setError("Room code must be exactly 6 characters.")
             return
         }
+        
+        // Need to select broadcast type first
+        if (!selectedBroadcastType) {
+            setError("Please select a broadcast type first")
+            return
+        }
+
         setSubmitting(true)
         setError("")
-        useUIStore.getState().joinBroadcast(code)  // optimistic local state
-        joinRoom(code)                              // emit to server
+        useUIStore.getState().joinBroadcast(code)
+        joinRoom(code, selectedBroadcastType)
     }
 
     const handleKeyDown = (e: React.KeyboardEvent) => {
         if (e.key === "Enter") handleJoin()
+    }
+
+    const handleBroadcastTypeSelect = (type: 'audio' | 'video') => {
+        setSelectedBroadcastType(type)
+        // Don't join immediately - wait for user to enter code
+    }
+
+    // Show invalid session type alert if validation failed
+    if (sessionTypeError) {
+        return (
+            <InvalidSessionTypeAlert
+                sessionType={sessionTypeError.sessionType}
+                selectedType={sessionTypeError.selectedType}
+                onDismiss={() => {
+                    useUIStore.getState().setSessionTypeError(null)
+                    setSelectedBroadcastType(null)
+                    setSubmitting(false)
+                }}
+            />
+        )
+    }
+
+    // Show broadcast type selection if not yet selected
+    if (!selectedBroadcastType && code.length === 6) {
+        return (
+            <div className="w-full max-w-lg flex flex-col items-center justify-center min-h-[80vh] gap-8">
+                <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="self-start"
+                >
+                    <Link to="/">
+                        <Button variant="ghost" size="sm" className="text-white/40 hover:text-white gap-2">
+                            <ChevronLeft className="w-4 h-4" />
+                            <TerminalText className="text-xs">BACK</TerminalText>
+                        </Button>
+                    </Link>
+                </motion.div>
+
+                {/* Broadcast Type Selection for Listeners */}
+                <div className="w-full max-w-2xl">
+                    <motion.div
+                        className="text-center space-y-4 mb-12"
+                        initial={{ opacity: 0, y: -20 }}
+                        animate={{ opacity: 1, y: 0 }}
+                    >
+                        <h2 className="text-2xl font-orbitron font-bold text-white tracking-wider">
+                            SELECT LISTEN MODE
+                        </h2>
+                        <TerminalText className="text-sm text-white/50">
+                            Choose how you want to receive the broadcast
+                        </TerminalText>
+                    </motion.div>
+
+                    <div className="grid grid-cols-2 gap-4">
+                        {/* Audio Mode */}
+                        <motion.button
+                            whileHover={{ scale: 1.05 }}
+                            whileTap={{ scale: 0.98 }}
+                            onClick={() => handleBroadcastTypeSelect('audio')}
+                            className="p-6 border-2 border-[#ff003c]/30 hover:border-[#ff003c] bg-[#ff003c]/5 rounded-lg text-center transition-all duration-300"
+                        >
+                            <div className="text-xl font-orbitron text-[#ff003c] mb-2">AUDIO</div>
+                            <TerminalText className="text-xs text-white/50">Voice only</TerminalText>
+                        </motion.button>
+
+                        {/* Video Mode */}
+                        <motion.button
+                            whileHover={{ scale: 1.05 }}
+                            whileTap={{ scale: 0.98 }}
+                            onClick={() => handleBroadcastTypeSelect('video')}
+                            className="p-6 border-2 border-[#00ff9f]/30 hover:border-[#00ff9f] bg-[#00ff9f]/5 rounded-lg text-center transition-all duration-300"
+                        >
+                            <div className="text-xl font-orbitron text-[#00ff9f] mb-2">VIDEO</div>
+                            <TerminalText className="text-xs text-white/50">Video + audio</TerminalText>
+                        </motion.button>
+                    </div>
+                </div>
+            </div>
+        )
     }
 
     return (

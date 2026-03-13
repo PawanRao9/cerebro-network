@@ -3,6 +3,7 @@ import { VideoPlayer } from "@/components/video/VideoPlayer"
 import { SystemStatus } from "@/components/indicators/SystemStatus"
 import { Button } from "@/components/ui/button"
 import { TerminalText } from "@/components/ui/terminal-text"
+import { SessionTerminationAlert } from "@/components/SessionTerminationAlert"
 import { useUIStore } from "@/store/uiStore"
 import { useSocket } from "@/hooks/useSocket"
 import { motion } from "framer-motion"
@@ -10,7 +11,7 @@ import { Zap, WifiOff, ChevronLeft } from "lucide-react"
 import { useNavigate, Link, Navigate } from "react-router-dom"
 
 export function ListenerConsole() {
-    const { connectionStatus, roomCode, latencyMs } = useUIStore()
+    const { connectionStatus, roomCode, latencyMs, sessionTerminated } = useUIStore()
     const { leaveRoom } = useSocket()
     const navigate = useNavigate()
 
@@ -23,6 +24,11 @@ export function ListenerConsole() {
         leaveRoom()
         useUIStore.getState().leaveSession()
         navigate("/")
+    }
+
+    // If session was terminated, show alert overlay
+    if (sessionTerminated) {
+        return <SessionTerminationAlert />
     }
 
     const syncStatus = {

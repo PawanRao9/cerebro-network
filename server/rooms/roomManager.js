@@ -14,9 +14,10 @@ const socketToRoom = new Map();
 /**
  * Creates a new room with the given broadcaster socket.
  * @param {string} broadcasterId — socket.id of the broadcaster
+ * @param {'audio' | 'video'} broadcastType — type of broadcast
  * @returns {object} the created room object
  */
-function createRoom(broadcasterId) {
+function createRoom(broadcasterId, broadcastType = 'video') {
     let roomCode;
     // Ensure uniqueness
     do {
@@ -26,6 +27,7 @@ function createRoom(broadcasterId) {
     const room = {
         roomCode,
         broadcaster: broadcasterId,
+        broadcastType: broadcastType,
         listeners: [],
         createdAt: Date.now(),
     };

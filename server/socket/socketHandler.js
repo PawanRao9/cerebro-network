@@ -19,8 +19,11 @@ function registerSocketHandlers(io) {
         console.log(`[CONNECT] ${socket.id}`);
 
         // ── CREATE ROOM (Broadcaster) ──────────────────────────────────
-        socket.on(CLIENT_EVENTS.CREATE_ROOM, (callback) => {
-            const room = roomManager.createRoom(socket.id);
+        socket.on(CLIENT_EVENTS.CREATE_ROOM, (data = {}, callback) => {
+            const broadcastType = data.broadcastType || 'video';
+            const videoSource = data.videoSource || 'camera'; // 'camera' or 'file'
+            const room = roomManager.createRoom(socket.id, broadcastType);
+            room.videoSource = videoSource; // Store video source in room
             videoState.initState(room.roomCode);
             socket.join(room.roomCode);
 
@@ -30,6 +33,8 @@ function registerSocketHandlers(io) {
             const response = {
                 roomCode: room.roomCode,
                 connectedUsers: roomManager.getUserCount(room.roomCode),
+                broadcastType: room.broadcastType,
+                videoSource: room.videoSource,
             };
 
             // Support both callback and event-based responses
@@ -38,12 +43,13 @@ function registerSocketHandlers(io) {
             }
             socket.emit(SERVER_EVENTS.ROOM_CREATED, response);
 
-            console.log(`[ROOM CREATED] ${room.roomCode} by ${socket.id}`);
+            console.log(`[ROOM CREATED] ${room.roomCode} (${broadcastType}, ${videoSource}) by ${socket.id}`);
         });
 
         // ── JOIN ROOM (Listener) ──────────────────────────────────────
         socket.on(CLIENT_EVENTS.JOIN_ROOM, (data, callback) => {
             const roomCode = typeof data === 'string' ? data : data?.roomCode;
+            const selectedBroadcastType = data?.selectedBroadcastType;
 
             if (!validateRoomCode(roomCode)) {
                 const err = { error: 'Invalid room code format.' };
@@ -60,6 +66,20 @@ function registerSocketHandlers(io) {
                 return;
             }
 
+            // Validate that the selected broadcast type matches the room's broadcast type
+            if (selectedBroadcastType && selectedBroadcastType !== room.broadcastType) {
+                const err = {
+                    error: `Session type mismatch. This is a ${room.broadcastType} broadcast.`,
+                    errorType: 'INVALID_SESSION_TYPE',
+                    sessionType: room.broadcastType,
+                    selectedType: selectedBroadcastType,
+                };
+                if (typeof callback === 'function') callback(err);
+                socket.emit(SERVER_EVENTS.ROOM_JOIN_ERROR, err);
+                console.log(`[JOIN ERROR] ${socket.id} tried to join ${roomCode} with ${selectedBroadcastType} but it's a ${room.broadcastType} room`);
+                return;
+            }
+
             // Add listener to room
             roomManager.addListener(roomCode, socket.id);
             socket.join(roomCode);
@@ -72,6 +92,8 @@ function registerSocketHandlers(io) {
                 roomCode,
                 currentTime: authTime,
                 isPlaying: state ? state.isPlaying : false,
+                broadcastType: room.broadcastType,
+                videoSource: room.videoSource,
                 serverTimestamp: Date.now(),
             };
 
@@ -193,6 +215,39 @@ function registerSocketHandlers(io) {
         // ── LEAVE ROOM ─────────────────────────────────────────────────
         socket.on(CLIENT_EVENTS.LEAVE_ROOM, () => {
             handleDisconnect(io, socket);
+        });
+
+        // ── TERMINATE SESSION (Host/Broadcaster) ────────────────────────
+        socket.on(CLIENT_EVENTS.TERMINATE_SESSION, async () => {
+            const roomCode = roomManager.getRoomBySocketId(socket.id);
+            if (!roomCode) return;
+
+            const room = roomManager.getRoom(roomCode);
+            if (!room || room.broadcaster !== socket.id) {
+                console.log(`[TERMINATE DENIED] ${socket.id} attempted to terminate room ${roomCode} (not broadcaster)`);
+                return;
+            }
+
+            console.log(`[SESSION TERMINATED] room ${roomCode} by broadcaster ${socket.id}`);
+
+            // Broadcast termination message to all users in the room
+            io.to(roomCode).emit(SERVER_EVENTS.SESSION_TERMINATED, {
+                roomCode,
+                message: 'The host has ended the session.',
+                timestamp: Date.now(),
+            });
+
+            // Clean up
+            syncEngine.stopSyncTick(roomCode);
+            videoState.deleteState(roomCode);
+            roomManager.deleteRoom(roomCode);
+
+            // Disconnect all sockets from the room
+            const sockets = (await io.in(roomCode).fetchSockets()) ?? [];
+            for (const s of sockets) {
+                s.leave(roomCode);
+                s.disconnect(true);
+            }
         });
 
         // ── DISCONNECT ─────────────────────────────────────────────────

@@ -53,10 +53,13 @@ export function useSocket(videoRef?: React.RefObject<HTMLVideoElement | null>) {
 
         // ── Server → Client Events ───────────────────────────────────
 
-        socket.on('ROOM_CREATED', (data: { roomCode: string; connectedUsers: number }) => {
+        socket.on('ROOM_CREATED', (data: { roomCode: string; connectedUsers: number; broadcastType?: 'audio' | 'video' }) => {
             store.getState().setRoomCode(data.roomCode);
             store.getState().setConnectionStatus('BROADCASTING');
             store.getState().setConnectedUsers(data.connectedUsers);
+            if (data.broadcastType) {
+                store.getState().setBroadcastType(data.broadcastType);
+            }
         });
 
         socket.on('ROOM_JOINED', (data: { roomCode: string }) => {
@@ -64,16 +67,26 @@ export function useSocket(videoRef?: React.RefObject<HTMLVideoElement | null>) {
             store.getState().setConnectionStatus('SYNCED');
         });
 
-        socket.on('ROOM_JOIN_ERROR', (data: { error: string }) => {
+        socket.on('ROOM_JOIN_ERROR', (data: { error: string; errorType?: 'INVALID_SESSION_TYPE'; sessionType?: 'audio' | 'video'; selectedType?: 'audio' | 'video' }) => {
             console.error('[SOCKET] Join error:', data.error);
             store.getState().setConnectionStatus('OFFLINE');
+            // Signal that we have an invalid session type error (for UI to show alert)
+            if (data.errorType === 'INVALID_SESSION_TYPE' && data.sessionType && data.selectedType) {
+                store.getState().setSessionTypeError({ sessionType: data.sessionType, selectedType: data.selectedType });
+            }
         });
 
-        socket.on('SYNC_STATE', (data: { currentTime: number; isPlaying: boolean }) => {
+        socket.on('SYNC_STATE', (data: { currentTime: number; isPlaying: boolean; broadcastType?: 'audio' | 'video'; videoSource?: 'camera' | 'file' }) => {
             store.getState().updateVideoState({
                 currentTime: data.currentTime,
                 isPlaying: data.isPlaying,
             });
+            if (data.broadcastType) {
+                store.getState().setBroadcastType(data.broadcastType);
+            }
+            if (data.videoSource) {
+                store.getState().setVideoSource(data.videoSource);
+            }
             // Directly set the video element time
             if (videoRef?.current) {
                 videoRef.current.currentTime = data.currentTime;
@@ -146,6 +159,15 @@ export function useSocket(videoRef?: React.RefObject<HTMLVideoElement | null>) {
             }
         });
 
+        socket.on('SESSION_TERMINATED', (data: { message: string }) => {
+            console.log('[SOCKET] Session terminated:', data.message);
+            store.getState().setSessionTerminated(true, data.message);
+            store.getState().updateVideoState({ isPlaying: false });
+            if (videoRef?.current) {
+                videoRef.current.pause();
+            }
+        });
+
         socket.on('PONG', (data: { clientTimestamp: number }) => {
             const latency = Math.round((Date.now() - data.clientTimestamp) / 2);
             store.getState().setLatency(latency);
@@ -183,18 +205,21 @@ export function useSocket(videoRef?: React.RefObject<HTMLVideoElement | null>) {
             socket.off('SYNC_TICK');
             socket.off('USER_COUNT_UPDATE');
             socket.off('BROADCAST_ENDED');
+            socket.off('SESSION_TERMINATED');
             socket.off('PONG');
         };
     }, [videoRef]);
 
     // ── Emitters for components to call ──────────────────────────────
     const createRoom = useCallback(() => {
-        socket.emit('CREATE_ROOM');
+        const broadcastType = store.getState().broadcastType;
+        const videoSource = store.getState().videoSource;
+        socket.emit('CREATE_ROOM', { broadcastType, videoSource });
     }, []);
 
-    const joinRoom = useCallback((roomCode: string) => {
+    const joinRoom = useCallback((roomCode: string, selectedBroadcastType?: 'audio' | 'video') => {
         store.getState().setConnectionStatus('CONNECTING');
-        socket.emit('JOIN_ROOM', { roomCode: roomCode.toUpperCase() });
+        socket.emit('JOIN_ROOM', { roomCode: roomCode.toUpperCase(), selectedBroadcastType });
     }, []);
 
     const emitPlay = useCallback((roomCode: string, currentTime: number) => {
@@ -218,6 +243,11 @@ export function useSocket(videoRef?: React.RefObject<HTMLVideoElement | null>) {
         store.getState().updateVideoState({ isPlaying: false });
     }, []);
 
+    const terminateSession = useCallback(() => {
+        socket.emit('TERMINATE_SESSION');
+        store.getState().setSessionTerminated(true, 'Session ended by host.');
+    }, []);
+
     return {
         socket,
         createRoom,
@@ -226,5 +256,6 @@ export function useSocket(videoRef?: React.RefObject<HTMLVideoElement | null>) {
         emitPause,
         emitSeek,
         leaveRoom,
+        terminateSession,
     };
 }

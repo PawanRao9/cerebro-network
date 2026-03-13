@@ -4,6 +4,8 @@ import { VideoPlayer } from "@/components/video/VideoPlayer"
 import { SystemStatus } from "@/components/indicators/SystemStatus"
 import { Button } from "@/components/ui/button"
 import { TerminalText } from "@/components/ui/terminal-text"
+import { BroadcastTypeSelection } from "@/components/BroadcastTypeSelection"
+import { VideoSourceSelection } from "@/components/VideoSourceSelection"
 import { useUIStore } from "@/store/uiStore"
 import { useSocket } from "@/hooks/useSocket"
 import { motion } from "framer-motion"
@@ -11,18 +13,30 @@ import { Radio, ShieldAlert, Copy, Check, ChevronLeft } from "lucide-react"
 import { Link, useNavigate } from "react-router-dom"
 
 export function BroadcasterConsole() {
-    const { isBroadcasting, roomCode, connectedUsers } = useUIStore()
-    const { createRoom, leaveRoom } = useSocket()
+    const { isBroadcasting, roomCode, connectedUsers, broadcastType, videoSource, setBroadcastType, setVideoSource, sessionTerminated } = useUIStore()
+    const { createRoom, terminateSession } = useSocket()
     const [copied, setCopied] = React.useState(false)
     const navigate = useNavigate()
 
     React.useEffect(() => {
-        // Only create room if not already broadcasting
-        if (!useUIStore.getState().isBroadcasting) {
-            useUIStore.getState().startBroadcast() // optimistic local state
-            createRoom()                           // emit to server
+        // Only create room if broadcast type AND video source (if video) are selected
+        const shouldCreateRoom = broadcastType && !useUIStore.getState().isBroadcasting &&
+            (broadcastType === 'audio' || (broadcastType === 'video' && videoSource))
+        
+        if (shouldCreateRoom) {
+            useUIStore.getState().startBroadcast()
+            createRoom()
         }
-    }, [])
+    }, [broadcastType, videoSource])
+
+    // If session was terminated, show message and return to home
+    React.useEffect(() => {
+        if (sessionTerminated) {
+            setTimeout(() => {
+                navigate("/")
+            }, 3000)
+        }
+    }, [sessionTerminated, navigate])
 
     const handleCopy = () => {
         if (roomCode) {
@@ -35,9 +49,50 @@ export function BroadcasterConsole() {
     }
 
     const handleTerminate = () => {
-        leaveRoom()
-        useUIStore.getState().stopBroadcast()
-        navigate("/")
+        if (confirm('Are you sure you want to end this broadcast for all viewers?')) {
+            terminateSession()
+            useUIStore.getState().stopBroadcast()
+            setTimeout(() => navigate("/"), 1500)
+        }
+    }
+
+    // Show termination message if session was ended
+    if (sessionTerminated) {
+        return (
+            <div className="w-full max-w-6xl flex flex-col items-center justify-center gap-6 py-12">
+                <motion.div
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    className="text-center"
+                >
+                    <h2 className="text-2xl md:text-3xl font-orbitron font-bold text-white mb-3 tracking-wider">
+                        SESSION ENDED
+                    </h2>
+                    <TerminalText className="text-[#00ff9f] text-sm mb-6">
+                        The broadcast has been terminated. Returning to home...
+                    </TerminalText>
+                    <motion.div
+                        animate={{ scale: [1, 1.2, 1] }}
+                        transition={{ duration: 1.5, repeat: Infinity }}
+                    >
+                        <div className="w-12 h-12 border-4 border-[#00ff9f] border-t-transparent rounded-full mx-auto" />
+                    </motion.div>
+                </motion.div>
+            </div>
+        )
+    }
+
+    // Show broadcast type selection if not yet selected
+    if (!broadcastType) {
+        return <BroadcastTypeSelection onSelect={setBroadcastType} />
+    }
+
+    // For video broadcast, show video source selection if not yet selected
+    if (broadcastType === 'video' && !videoSource) {
+        const handleVideoSourceSelect = (source: 'file' | 'camera', file?: File) => {
+            setVideoSource(source, file)
+        }
+        return <VideoSourceSelection onSelect={handleVideoSourceSelect} />
     }
 
     return (
